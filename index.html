@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>3D人体动脉与静脉解剖模型</title>
+<style>
+  :root{color-scheme:dark}
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#08111d;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#eef5ff}
+  #scene{position:fixed;inset:0}
+  #panel{position:fixed;left:12px;top:12px;max-width:min(340px,calc(100vw - 24px));padding:14px 15px;background:#0c1b2bdc;border:1px solid #34516d;border-radius:14px;backdrop-filter:blur(10px);z-index:2}
+  h1{font-size:17px;margin:0 0 6px}
+  .sub{font-size:12px;color:#a9bfd5;line-height:1.5}
+  .legend{display:flex;gap:14px;margin-top:10px;font-size:13px}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
+  .red{background:#ff493f}.blue{background:#35a8ff}
+  #controls{position:fixed;right:12px;top:12px;display:flex;flex-direction:column;gap:8px;z-index:3}
+  button{border:1px solid #46627d;background:#10253aee;color:#eef5ff;padding:10px 12px;border-radius:10px;font-size:13px}
+  button:active{background:#24496a}
+  #info{position:fixed;left:12px;bottom:14px;right:12px;max-width:500px;padding:11px 13px;background:#0c1b2bdc;border:1px solid #34516d;border-radius:12px;font-size:13px;line-height:1.5;z-index:2}
+  #info b{font-size:14px}
+  #hint{color:#a9bfd5;font-size:11px;margin-top:3px}
+  #loading{position:fixed;inset:0;display:grid;place-items:center;color:#dcecff;z-index:5;background:#08111d}
+  @media(min-width:700px){#info{bottom:18px;left:18px}#panel{left:18px;top:18px}#controls{right:18px;top:18px}}
+</style>
+</head>
+<body>
+<div id="scene"></div>
+<div id="loading">正在构建3D血管模型…</div>
+<div id="panel">
+  <h1>人体动脉与静脉 · 3D解剖模型</h1>
+  <div class="sub">医学教学示意 · 可旋转、缩放和切换视角</div>
+  <div class="legend"><span><i class="dot red"></i>动脉</span><span><i class="dot blue"></i>静脉</span><span>浅肤色：身体轮廓</span></div>
+</div>
+<div id="controls">
+  <button id="front">正面</button><button id="back">背面</button><button id="reset">重置视角</button>
+  <button id="arteries">显示/隐藏动脉</button><button id="veins">显示/隐藏静脉</button>
+  <button id="labels">显示/隐藏标注</button>
+</div>
+<div id="info"><b id="name">主动脉</b><div id="desc">从左心室发出，将富氧血输送到全身。点击血管可查看结构说明。</div><div id="hint">操作：单指拖动旋转 · 双指捏合缩放 · 点击血管查看名称</div></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import {OrbitControls} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js';
+
+const host=document.getElementById('scene');
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x08111d);
+const camera=new THREE.PerspectiveCamera(38,innerWidth/innerHeight,.1,100);
+camera.position.set(0,1.1,9.5);
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2)); renderer.setSize(innerWidth,innerHeight); renderer.outputColorSpace=THREE.SRGBColorSpace;
+host.appendChild(renderer.domElement);
+const controls=new OrbitControls(camera,renderer.domElement); controls.enableDamping=true; controls.dampingFactor=.06; controls.minDistance=4.8; controls.maxDistance=16; controls.target.set(0,.1,0);
+scene.add(new THREE.HemisphereLight(0xc9e5ff,0x263246,2.0));
+const key=new THREE.DirectionalLight(0xffffff,2.1);key.position.set(4,6,7);scene.add(key);
+const rim=new THREE.DirectionalLight(0x5a9ed8,1.3);rim.position.set(-5,1,-5);scene.add(rim);
+const root=new THREE.Group();scene.add(root);
+const arteryGroup=new THREE.Group(),veinGroup=new THREE.Group(),labelGroup=new THREE.Group();root.add(arteryGroup,veinGroup,labelGroup);
+const skinMat=new THREE.MeshStandardMaterial({color:0xb98c79,transparent:true,opacity:.15,roughness:.8,side:THREE.DoubleSide});
+const bodyMat=new THREE.MeshStandardMaterial({color:0xd6a28d,transparent:true,opacity:.19,roughness:.9});
+function ellipsoid(parent,x,y,z,sx,sy,sz,mat=bodyMat){const m=new THREE.Mesh(new THREE.SphereGeometry(1,24,18),mat);m.position.set(x,y,z);m.scale.set(sx,sy,sz);parent.add(m);return m}
+function limb(parent,a,b,r1,r2,mat){const A=new THREE.Vector3(...a),B=new THREE.Vector3(...b),d=B.clone().sub(A);const mesh=new THREE.Mesh(new THREE.CylinderGeometry(r2,r1,d.length(),12,1,true),mat);mesh.position.copy(A).add(B).multiplyScalar(.5);mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());parent.add(mesh);return mesh}
+function lineTube(parent,pts,r,color,name,desc,opacity=1){const curve=new THREE.CatmullRomCurve3(pts.map(p=>new THREE.Vector3(...p)));const geo=new THREE.TubeGeometry(curve,Math.max(20,pts.length*8),r,8,false);const mat=new THREE.MeshStandardMaterial({color,roughness:.34,metalness:.05,transparent:opacity<1,opacity});const mesh=new THREE.Mesh(geo,mat);mesh.userData={name,desc};parent.add(mesh);return mesh}
+function vesselTree(parent,points,r,color,name,desc,branchDefs=[]){lineTube(parent,points,r,color,name,desc);for(const b of branchDefs)lineTube(parent,b.p,b.r||r*.48,color,b.n||name,b.d||desc)}
+// torso / head / limbs, translucent anatomical silhouette
+ellipsoid(root,0,1.45,0,.58,.88,.30);
+ellipsoid(root,0,2.35,0,.78,.48,.34);
+ellipsoid(root,0,2.92,0,.25,.34,.24);
+ellipsoid(root,0,2.53,0,.25,.27,.25);
+ellipsoid(root,0,.32,0,.39,.82,.27);
+ellipsoid(root,0,-.55,0,.34,.46,.24);
+for(const s of [-1,1]){
+  ellipsoid(root,s*.82,2.35,0,.22,.28,.24);
+  limb(root,[s*.72,2.34,0],[s*1.05,1.55,0],.18,.13,bodyMat);
+  ellipsoid(root,s*1.05,1.5,0,.14,.2,.13);
+  limb(root,[s*1.05,1.5,0],[s*1.18,.62,0],.13,.09,bodyMat);
+  ellipsoid(root,s*1.18,.52,0,.11,.2,.07);
+  limb(root,[s*.23,-.55,0],[s*.29,-1.45,0],.22,.14,bodyMat);
+  limb(root,[s*.29,-1.45,0],[s*.31,-2.36,0],.14,.085,bodyMat);
+  ellipsoid(root,s*.31,-2.43,.06,.13,.12,.25);
+}
+// heart
+const heartMat=new THREE.MeshStandardMaterial({color:0xc93440,roughness:.45,emissive:0x31070b});
+ellipsoid(root,.10,2.12,.34,.25,.29,.19,heartMat);
+// Main arteries
+const R=0xe63d35, B=0x278fe5;
+const aDesc='动脉通常管壁较厚、弹性较强，承受较高压力；体循环动脉一般运输富氧血。';
+const vDesc='静脉管壁相对较薄、管腔较大；许多四肢静脉有瓣膜，帮助血液回流心脏。';
+vesselTree(arteryGroup,[[.10,2.10,.38],[.22,2.35,.35],[.18,2.62,.28],[.02,2.72,.22],[-.22,2.65,.2]],.075,R,'主动脉弓',aDesc,[
+{p:[[.02,2.72,.22],[.0,2.92,.18],[.0,3.2,.12],[.0,3.43,.08]],r:.043,n:'颈总动脉',d:'向头颈部供血。'},
+{p:[[.0,2.93,.12],[-.3,3.12,.1],[-.48,3.25,.08],[-.52,3.4,.06]],r:.025,n:'头部动脉分支',d:'头颈部动脉分支为头部组织供血。'},
+{p:[[.0,2.93,.12],[.28,3.13,.1],[.48,3.27,.08],[.52,3.4,.06]],r:.025,n:'头部动脉分支',d:'头颈部动脉分支为头部组织供血。'},
+{p:[[-.12,2.65,.18],[-.45,2.57,.16],[-.72,2.35,.12],[-.95,2.08,.1],[-1.08,1.62,.08]],r:.045,n:'左锁骨下动脉',d:'向上肢及部分胸部供血。'},
+{p:[[.15,2.63,.18],[.45,2.58,.16],[.72,2.35,.12],[.95,2.08,.1],[1.08,1.62,.08]],r:.045,n:'右锁骨下动脉',d:'向上肢及部分胸部供血。'},
+{p:[[-.72,2.35,.12],[-.93,2.12,.1],[-1.08,1.82,.08],[-1.15,1.5,.07]],r:.024,n:'上肢动脉分支',d:'肱动脉及其分支向手臂供血。'},
+{p:[[.72,2.35,.12],[.93,2.12,.1],[1.08,1.82,.08],[1.15,1.5,.07]],r:.024,n:'上肢动脉分支',d:'肱动脉及其分支向手臂供血。'}
+]);
+vesselTree(arteryGroup,[[.1,2.1,.38],[.08,1.72,.3],[.05,1.2,.24],[.02,.65,.2],[0,.05,.18]],.07,R,'胸主动脉与腹主动脉',aDesc,[
+{p:[[.05,1.7,.3],[-.32,1.58,.18],[-.52,1.4,.14]],r:.027,n:'肋间动脉',d:'肋间动脉为胸壁供血。'},
+{p:[[.05,1.7,.3],[.34,1.58,.18],[.52,1.4,.14]],r:.027,n:'肋间动脉',d:'肋间动脉为胸壁供血。'},
+{p:[[.02,.65,.2],[-.32,.48,.15],[-.48,.28,.13]],r:.03,n:'肾动脉',d:'肾动脉将血液输送至肾脏。'},
+{p:[[.02,.65,.2],[.32,.48,.15],[.48,.28,.13]],r:.03,n:'肾动脉',d:'肾动脉将血液输送至肾脏。'},
+{p:[[0,.05,.18],[-.18,-.18,.16],[-.26,-.55,.12],[-.3,-1.0,.1],[-.31,-1.5,.08],[-.32,-2.25,.06]],r:.052,n:'髂动脉与股动脉',d:'髂动脉延续为下肢动脉，股动脉是大腿主要动脉。'},
+{p:[[0,.05,.18],[.18,-.18,.16],[.26,-.55,.12],[.3,-1.0,.1],[.31,-1.5,.08],[.32,-2.25,.06]],r:.052,n:'髂动脉与股动脉',d:'髂动脉延续为下肢动脉，股动脉是大腿主要动脉。'},
+{p:[[-.31,-1.0,.1],[-.48,-1.28,.1],[-.47,-1.75,.08],[-.42,-2.22,.07]],r:.022,n:'胫前动脉分支',d:'小腿动脉分支向小腿和足部供血。'},
+{p:[[.31,-1.0,.1],[.48,-1.28,.1],[.47,-1.75,.08],[.42,-2.22,.07]],r:.022,n:'胫前动脉分支',d:'小腿动脉分支向小腿和足部供血。'}
+]);
+// Main veins
+vesselTree(veinGroup,[[0,3.38,-.02],[0,3.0,-.02],[-.05,2.7,-.03],[-.12,2.35,-.04],[-.12,1.85,-.04],[-.1,1.35,-.04],[-.08,.7,-.04],[0,.05,-.03]],.067,B,'上、下腔静脉',vDesc,[
+{p:[[0,3.38,-.02],[-.22,3.22,-.02],[-.38,3.05,-.02],[-.48,2.9,-.02]],r:.025,n:'颈静脉',d:'颈静脉将头颈部静脉血回流至上腔静脉。'},
+{p:[[0,3.38,-.02],[.22,3.22,-.02],[.38,3.05,-.02],[.48,2.9,-.02]],r:.025,n:'颈静脉',d:'颈静脉将头颈部静脉血回流至上腔静脉。'},
+{p:[[-.12,2.35,-.04],[-.45,2.5,-.04],[-.75,2.28,-.04],[-1.0,1.95,-.04],[-1.14,1.5,-.04]],r:.04,n:'上肢深静脉',d:'上肢深静脉伴行动脉，将手臂血液送回心脏。'},
+{p:[[.12,2.35,-.04],[.45,2.5,-.04],[.75,2.28,-.04],[1.0,1.95,-.04],[1.14,1.5,-.04]],r:.04,n:'上肢深静脉',d:'上肢深静脉伴行动脉，将手臂血液送回心脏。'},
+{p:[[0,.05,-.03],[-.18,-.2,-.04],[-.27,-.55,-.04],[-.3,-1.0,-.04],[-.31,-1.5,-.04],[-.32,-2.25,-.04]],r:.052,n:'髂静脉与股静脉',d:'下肢深静脉将腿部血液汇入下腔静脉。'},
+{p:[[0,.05,-.03],[.18,-.2,-.04],[.27,-.55,-.04],[.3,-1.0,-.04],[.31,-1.5,-.04],[.32,-2.25,-.04]],r:.052,n:'髂静脉与股静脉',d:'下肢深静脉将腿部血液汇入下腔静脉。'},
+{p:[[-.31,-1.0,-.04],[-.45,-1.28,-.04],[-.46,-1.75,-.04],[-.42,-2.22,-.04]],r:.024,n:'小腿静脉',d:'小腿静脉通过肌肉泵和静脉瓣膜辅助回流。'},
+{p:[[.31,-1.0,-.04],[.45,-1.28,-.04],[.46,-1.75,-.04],[.42,-2.22,-.04]],r:.024,n:'小腿静脉',d:'小腿静脉通过肌肉泵和静脉瓣膜辅助回流。'}
+]);
+// small vascular branches, paired fine branches along torso and limbs
+for(const s of [-1,1]){
+ for(let i=0;i<7;i++){
+   const y=1.85-i*.22, x=s*(.2+i*.012);
+   lineTube(arteryGroup,[[s*.04,y,.18],[s*.22,y-.05,.17],[s*.38,y-.12,.13]],.009,R,'小动脉分支','小动脉逐渐分支，形成毛细血管网。',.9);
+   lineTube(veinGroup,[[s*.08,y,-.06],[s*.25,y-.07,-.06],[s*.4,y-.14,-.05]],.009,B,'小静脉分支','小静脉汇集组织回流的血液。',.9);
+ }
+ for(let i=0;i<5;i++){
+   const y=1.45-i*.16;
+   lineTube(arteryGroup,[[s*.98,y,.07],[s*1.12,y-.12,.07],[s*1.18,y-.28,.06]],.012,R,'上肢小动脉','上肢动脉向肌肉和皮肤分支。',.9);
+   lineTube(veinGroup,[[s*1.0,y,-.05],[s*1.13,y-.12,-.05],[s*1.2,y-.28,-.05]],.012,B,'上肢小静脉','上肢静脉汇集组织回流血液。',.9);
+   const ly=-.9-i*.24;
+   lineTube(arteryGroup,[[s*.3,ly,.06],[s*.42,ly-.1,.06],[s*.43,ly-.22,.05]],.012,R,'下肢小动脉','下肢动脉分支供应小腿及足部。',.9);
+   lineTube(veinGroup,[[s*.32,ly,-.05],[s*.44,ly-.1,-.05],[s*.45,ly-.22,-.05]],.012,B,'下肢小静脉','下肢静脉收集小腿和足部血液。',.9);
+ }
+}
+// Labels as sprites, always face camera
+function makeLabel(text,x,y,z){const c=document.createElement('canvas');c.width=512;c.height=128;const ctx=c.getContext('2d');ctx.fillStyle='rgba(7,20,34,.88)';ctx.strokeStyle='#7da4c8';ctx.lineWidth=4;roundRect(ctx,8,8,496,112,22);ctx.fill();ctx.stroke();ctx.fillStyle='#f2f7ff';ctx.font='bold 42px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,256,65);const tex=new THREE.CanvasTexture(c);const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthTest:false}));sp.scale.set(1.45,.36,1);sp.position.set(x,y,z);labelGroup.add(sp)}
+function roundRect(ctx,x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
+makeLabel('颈动脉',-.85,3.15,.3);makeLabel('主动脉',.85,2.15,.5);makeLabel('上腔静脉',-.9,1.75,-.1);makeLabel('股动脉',.78,-.65,.3);makeLabel('股静脉',-.82,-.95,-.1);
+const raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();
+renderer.domElement.addEventListener('pointerdown',e=>{pointer.x=(e.clientX/innerWidth)*2-1;pointer.y=-(e.clientY/innerHeight)*2+1;});
+renderer.domElement.addEventListener('click',e=>{pointer.x=(e.clientX/innerWidth)*2-1;pointer.y=-(e.clientY/innerHeight)*2+1;raycaster.setFromCamera(pointer,camera);const hits=raycaster.intersectObjects([...arteryGroup.children,...veinGroup.children],true);if(hits.length){let o=hits[0].object;while(o&&!o.userData.name)o=o.parent;if(o?.userData.name){document.getElementById('name').textContent=o.userData.name;document.getElementById('desc').textContent=o.userData.desc||'血管分支结构示意。'}}});
+document.getElementById('front').onclick=()=>{camera.position.set(0,1.1,9.5);controls.target.set(0,.1,0);controls.update()};
+document.getElementById('back').onclick=()=>{camera.position.set(0,1.1,-9.5);controls.target.set(0,.1,0);controls.update()};
+document.getElementById('reset').onclick=()=>{camera.position.set(0,1.1,9.5);controls.target.set(0,.1,0);controls.update();arteryGroup.visible=veinGroup.visible=true;labelGroup.visible=true};
+document.getElementById('arteries').onclick=()=>arteryGroup.visible=!arteryGroup.visible;
+document.getElementById('veins').onclick=()=>veinGroup.visible=!veinGroup.visible;
+document.getElementById('labels').onclick=()=>labelGroup.visible=!labelGroup.visible;
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+document.getElementById('loading').remove();
+function animate(){requestAnimationFrame(animate);controls.update();renderer.render(scene,camera)}animate();
+</script>
+</body></html>
